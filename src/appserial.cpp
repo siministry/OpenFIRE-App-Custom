@@ -183,7 +183,105 @@ void AppSerial::ProcessIncoming()
         appSerialRxTimer.restart();
     }
 
+    ExtractDongleStatus();
     ParseIncoming();
+}
+
+// ===== Host status stream (patched dongle, -D OPENFIRE_DONGLE_STATUS) ==========
+//
+// A patched dongle injects plain-text lines into the framed serial stream:
+//   OFSTATUS|name=<gun name>|player=<1-4>|channel=<0-13>|pedal=<0/1>|p1=<0/1>|p2=<0/1>
+// The lines contain no frame-start bytes, so the frame parser would silently drop
+// them; instead we extract and decode them here, before ParseIncoming().
+
+void AppSerial::DongleStatusEnable()
+{
+    if(port.isOpen()) {
+        port.write("OFSREQ");
+        port.flush();
+    }
+}
+
+void AppSerial::DongleStatusDisable()
+{
+    if(port.isOpen()) {
+        port.write("OFSCANCEL");
+        port.flush();
+    }
+}
+
+void AppSerial::ExtractDongleStatus()
+{
+    // Continuation of a line that was split across reads.
+    if(!ofsStatusBuffer.isEmpty()) {
+        const int lineEnd = appSerialRxBuffer.indexOf('\n');
+
+        if(lineEnd >= 0) {
+            ofsStatusBuffer.append(appSerialRxBuffer.left(lineEnd));
+            appSerialRxBuffer.remove(0, lineEnd + 1);
+            ParseDongleStatusLine(ofsStatusBuffer);
+            ofsStatusBuffer.clear();
+        } else if(appSerialRxBuffer.size() < 128) {
+            // No terminator yet: everything buffered so far belongs to the pending line.
+            ofsStatusBuffer.append(appSerialRxBuffer);
+            appSerialRxBuffer.clear();
+            return;
+        } else {
+            // No terminator in sight: give up the partial line rather than consume
+            // bytes that may belong to a frame.
+            ofsStatusBuffer.clear();
+            return;
+        }
+    }
+
+    for(;;) {
+        const int lineStart = appSerialRxBuffer.indexOf("OFSTATUS|");
+        if(lineStart < 0)
+            return;
+
+        const int lineEnd = appSerialRxBuffer.indexOf('\n', lineStart);
+        if(lineEnd < 0) {
+            // Incomplete line: hold it aside until the rest arrives.
+            ofsStatusBuffer = appSerialRxBuffer.mid(lineStart);
+            appSerialRxBuffer.remove(lineStart);
+            return;
+        }
+
+        ParseDongleStatusLine(appSerialRxBuffer.mid(lineStart, lineEnd - lineStart));
+        appSerialRxBuffer.remove(lineStart, lineEnd - lineStart + 1);
+    }
+}
+
+void AppSerial::ParseDongleStatusLine(const QByteArray &line)
+{
+    const QString text = QString::fromLatin1(line).trimmed();
+    const QStringList fields = text.split('|', Qt::SkipEmptyParts);
+
+    if(fields.isEmpty() || fields.first() != QLatin1String("OFSTATUS"))
+        return;
+
+    QString name;
+    int player = 0;
+    int channel = -1;
+    bool pedal = false, p1 = false, p2 = false;
+
+    for(int i = 1; i < fields.size(); ++i) {
+        const int eq = fields.at(i).indexOf('=');
+        if(eq <= 0)
+            continue;
+
+        const QString key = fields.at(i).left(eq);
+        const QString value = fields.at(i).mid(eq + 1);
+
+        if(key == QLatin1String("name")) name = value;
+        else if(key == QLatin1String("player")) player = value.toInt();
+        else if(key == QLatin1String("channel")) channel = value.toInt();
+        else if(key == QLatin1String("pedal")) pedal = value == QLatin1String("1");
+        else if(key == QLatin1String("p1")) p1 = value == QLatin1String("1");
+        else if(key == QLatin1String("p2")) p2 = value == QLatin1String("1");
+    }
+
+    emit Serial_DongleStatusReceived(name, player, channel, pedal, p1, p2);
 }
 
 void AppSerial::ParseIncoming()
@@ -735,6 +833,12 @@ bool AppSerial::GetSettings(const QString &portName)
 
     port.setDataTerminalReady(true);
 
+    // Request the dongle's host status stream. Stock firmware never parses these
+    // text lines, so this is safe to send unconditionally.
+    ofsStatusBuffer.clear();
+    emit Serial_DongleStatusReset();
+    DongleStatusEnable();
+
     QByteArray boardInfo;
     if(!BeginDock(boardInfo)) {
         QMessageBox::warning(nullptr,
@@ -1279,8 +1383,10 @@ void AppSerial::Disconnect()
         }
     }
 
-    if(port.isOpen())
+    if(port.isOpen()) {
+        DongleStatusDisable();
         port.close();
+    }
 
     ResetProtocolState();
     port.setPortName("");

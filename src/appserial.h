@@ -110,6 +110,14 @@ public:
     /// @brief      Disconnects current serial device and clears port name
     void Disconnect();
 
+    /// @brief      Requests the dongle's host status stream (sends "OFSREQ").
+    /// @note       Stock firmware never parses these text lines (its frame parser
+    ///             discards them), so it is safe to call unconditionally.
+    void DongleStatusEnable();
+
+    /// @brief      Stops the dongle's host status stream (sends "OFSCANCEL").
+    void DongleStatusDisable();
+
     /// @brief      Enters the bootloader using RP2040's 1200-baud touch or the ESP32 command.
     /// @return     false only if the ESP32 request could not be handed to the port:
     ///             the board has not been restarted and the caller must say so.
@@ -172,6 +180,14 @@ private:
 
     void RequestToReboot();
 
+    // ===== Host status stream (patched dongle, -D OPENFIRE_DONGLE_STATUS) ==========
+
+    // Extracts and decodes OFSTATUS|... text lines from the incoming buffer before
+    // the frame parser sees them (the frame parser would silently discard them).
+    void ExtractDongleStatus();
+    void ParseDongleStatusLine(const QByteArray &line);
+    QByteArray ofsStatusBuffer;
+
     // ===== State =============================================================
 
     // Discovery cache: both lists are protected by currentPortsMutex below.
@@ -226,6 +242,13 @@ signals:
 
     /// @brief      Delivers decoded device events and local operation errors to the GUI.
     void Serial_EventReceived(const uint8_t, const QByteArray&);
+
+    /// @brief      Delivers a dongle host status line (OFSTATUS) to the GUI.
+    void Serial_DongleStatusReceived(const QString &name, int player, int channel,
+                                     bool pedalConnected, bool pedal1, bool pedal2);
+
+    /// @brief      New device session; GUI should clear its cached dongle status.
+    void Serial_DongleStatusReset();
 };
 
 #endif // APPSERIAL_H

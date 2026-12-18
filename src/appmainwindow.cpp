@@ -322,6 +322,18 @@ guiWindow::guiWindow(QWidget *parent)
     statusProgressBar->setVisible(false);
     ui->statusBar->addPermanentWidget(statusProgressBar);
 
+    // Dongle link/pedal status readout (patched 7.x dongle emitting OFSTATUS lines)
+    dongleStatusLabel = new QLabel(this);
+    dongleStatusLabel->setVisible(false);
+    ui->statusBar->addPermanentWidget(dongleStatusLabel);
+    connect(&serial, &AppSerial::Serial_DongleStatusReceived,
+            this, &guiWindow::serialPort_dongleStatusReceived, Qt::QueuedConnection);
+    connect(&serial, &AppSerial::Serial_DongleStatusReset,
+            this, &guiWindow::serialPort_dongleStatusReset, Qt::QueuedConnection);
+    dongleStatusTimer.setInterval(500);
+    connect(&dongleStatusTimer, &QTimer::timeout, this, &guiWindow::dongleStatusTimer_timeout);
+    dongleStatusTimer.start();
+
     // Disable ONLY the tab widget (doing this from the form also disables children, including the scroll area)
     ui->tabWidget->setEnabled(false);
 
@@ -3110,6 +3122,62 @@ void guiWindow::serialPort_progressUpdate(const int &pos, const QString& statusT
 
     if(statusText != nullptr)
         ui->statusBar->showMessage(statusText, 5000);
+}
+
+// ===== Dongle link/pedal status (OFSTATUS lines from a patched dongle) =======
+
+void guiWindow::serialPort_dongleStatusReceived(const QString &name, int player, int channel,
+                                                bool pedalConnected, bool pedal1, bool pedal2)
+{
+    dongleStatusName = name;
+    dongleStatusPlayer = player;
+    dongleStatusChannel = channel;
+    dongleStatusPedal = pedalConnected;
+    dongleStatusP1 = pedal1;
+    dongleStatusP2 = pedal2;
+    dongleStatusEver = true;
+    dongleStatusLastRx = QDateTime::currentMSecsSinceEpoch();
+    dongleStatusUpdateLabel();
+}
+
+void guiWindow::serialPort_dongleStatusReset()
+{
+    dongleStatusEver = false;
+    dongleStatusLabel->setVisible(false);
+}
+
+void guiWindow::dongleStatusTimer_timeout()
+{
+    if(!dongleStatusEver)
+        return;
+
+    // Refresh only when the stale state may have changed (lines arrive every 500 ms).
+    if(QDateTime::currentMSecsSinceEpoch() - dongleStatusLastRx > 2000)
+        dongleStatusUpdateLabel();
+}
+
+void guiWindow::dongleStatusUpdateLabel()
+{
+    if(!dongleStatusEver) {
+        dongleStatusLabel->setVisible(false);
+        return;
+    }
+
+    const bool stale = QDateTime::currentMSecsSinceEpoch() - dongleStatusLastRx > 2000;
+    const QString on = QStringLiteral("<span style='color:#43a047;font-weight:bold'>ON</span>");
+    const QString off = QStringLiteral("<span style='color:#bdbdbd'>off</span>");
+
+    QString html = QStringLiteral("[dongle] ") + dongleStatusName.toHtmlEscaped();
+    if(dongleStatusChannel >= 0)
+        html += QStringLiteral(" (ch ") + QString::number(dongleStatusChannel) + QStringLiteral(")");
+    html += QStringLiteral(" - pedal: ") + (dongleStatusPedal ? on : off);
+    html += QStringLiteral(" - P1: ") + (dongleStatusP1 ? on : off);
+    html += QStringLiteral(" - P2: ") + (dongleStatusP2 ? on : off);
+    if(stale)
+        html += QStringLiteral(" <span style='color:#e53935;font-weight:bold'>[STALE]</span>");
+
+    dongleStatusLabel->setVisible(true);
+    dongleStatusLabel->setText(html);
 }
 
 

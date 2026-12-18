@@ -42,6 +42,8 @@
 #include <QFutureWatcher>
 #include <QGraphicsItem>
 #include <QPen>
+#include <QLabel>
+#include <QDateTime>
 #include <QTimer>
 #include <QLayout>
 #include <QGroupBox>
@@ -245,6 +247,12 @@ private slots:
 
     void serialPort_readyRead(const uint8_t, const QByteArray&);
 
+    /// dongle link/pedal status (OFSTATUS lines from a patched dongle)
+    void serialPort_dongleStatusReceived(const QString &name, int player, int channel,
+                                         bool pedalConnected, bool pedal1, bool pedal2);
+    void serialPort_dongleStatusReset();
+    void dongleStatusTimer_timeout();
+
     void serialPort_SearchFinished();
 
     void serialPort_progressSet(const int &);
@@ -428,6 +436,19 @@ private:
     /// @brief      Timer that probes the board if it's still plugged in
     /// @details    Timer interval is provided in ms by ALIVE_TIMER
     QTimer aliveTimer;
+
+    /// @brief      Dongle link/pedal status readout (patched 7.x dongle, OFSTATUS lines)
+    QLabel *dongleStatusLabel = nullptr;
+    QTimer dongleStatusTimer;
+    bool dongleStatusEver = false;
+    qint64 dongleStatusLastRx = 0;
+    QString dongleStatusName;
+    int dongleStatusPlayer = 0;
+    int dongleStatusChannel = -1;
+    bool dongleStatusPedal = false;
+    bool dongleStatusP1 = false;
+    bool dongleStatusP2 = false;
+    void dongleStatusUpdateLabel();
 
     // ^^^---Internal Values---^^^
     //
