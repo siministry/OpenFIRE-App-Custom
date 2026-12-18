@@ -243,7 +243,7 @@ void AppSerial::ExtractDongleStatus()
         if(lineEnd < 0) {
             // Incomplete line: hold it aside until the rest arrives.
             ofsStatusBuffer = appSerialRxBuffer.mid(lineStart);
-            appSerialRxBuffer.remove(lineStart);
+            appSerialRxBuffer.truncate(lineStart);
             return;
         }
 
